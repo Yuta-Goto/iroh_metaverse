@@ -1,0 +1,9 @@
+[package]
+name = "iroh_metaverse"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.102"
+iroh = "0.98.2"
+tokio = { version = "1.52.3", features = ["full"] }
