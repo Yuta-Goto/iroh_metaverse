@@ -4,6 +4,8 @@ use std::collections::HashMap; // 接続を保持するため
 use std::time::Duration;
 use tokio::time::sleep;
 
+use iroh::{RelayMode,RelayUrl};
+//use tracing::{info, debug, error}; // 必要に応じて
 const ALPN: &[u8] = b"metaverse-poc/1";
 
 
@@ -16,11 +18,15 @@ struct MeshNode{
 
 impl MeshNode{
     async fn new(idx: usize) -> anyhow::Result<Self>{
+        // 1. RelayUrl をパースする（URLをリストとして用意）
+        let relay_url: RelayUrl = "http://[::1]:3340".parse()?;
+
         // 1. builderで設定を作り、
         // 2. .bind() で実際にネットワークポートを開く（時間のかかる処理）bindはasyncなのでFutureが返ってる
         // 3. .await で完了を待ち、
         // 4. ? でエラーが起きたら即座に関数を失敗（Err）として終了させる
         let endpoint = Endpoint::builder(iroh::endpoint::presets::N0)
+        .relay_mode(RelayMode::custom([relay_url])) // builderを空にして、ここで設定
             .alpns(vec![ALPN.to_vec()])
             .bind()
             .await?;
@@ -28,6 +34,7 @@ impl MeshNode{
         // 5. 「成功した」という結果と共に新しい構造体を返す
         Ok(Self{idx,endpoint})
     }
+    ////iroh::endpoint::presets::N0
 
     //.endpoint.id()を、.NodeId()にラップしてるだけ
     fn endpoint_id(&self) -> EndpointId{
@@ -81,7 +88,7 @@ impl MeshNode{
         let my_id = self.endpoint_id();
         let mut connections = HashMap::new();
 
-        for _ in 0..5{
+        for _ in 0..3{
             for peer_id in &all_ids{
                 if *peer_id == my_id{continue;}
 
@@ -124,6 +131,7 @@ impl MeshNode{
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt::init();
     println!("--- メタバース通信基盤 PoC ---");
     
     let node_count = 3;
@@ -150,6 +158,10 @@ async fn main() -> anyhow::Result<()> {
         let task = tokio::spawn(async move{
             node.start_server();
             node.run_client(all_endpoint_ids).await;
+
+            // ★修正点: 通信が終わったら少し待機して安全にEndpointを閉じる
+            sleep(Duration::from_millis(500)).await;
+            let _ = node.endpoint.close().await;
         });
         tasks.push(task);
     }
