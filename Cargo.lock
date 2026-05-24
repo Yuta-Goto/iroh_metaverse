@@ -1600,6 +1600,7 @@ name = "iroh_metaverse"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "iroh",
  "tokio",
  "tracing",

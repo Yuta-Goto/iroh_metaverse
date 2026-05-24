@@ -1,12 +1,113 @@
-use iroh::Endpoint;
-use iroh::EndpointId;
-use std::collections::HashMap; // 接続を保持するため
-use std::time::Duration;
-use tokio::time::sleep;
+mod transport;
+mod node;
+mod simulation;
 
-use iroh::{RelayMode,RelayUrl};
+use simulation::{NetworkMode, start_simulation};
+
 //use tracing::{info, debug, error}; // 必要に応じて
-const ALPN: &[u8] = b"metaverse-poc/1";
+
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    println!("--- メタバース通信基盤 PoC ---");
+
+    // ★ 実行モードとノード数をここで一元管理
+    let mode = NetworkMode::Mock;
+
+    // シミュレーション管理モジュールにすべてを丸投げする
+    start_simulation(mode).await?;
+
+    Ok(())
+}
+
+
+
+
+
+
+
+
+
+
+/* 
+// ==========================================
+// 4. メイン関数（ネットワークの構築）
+// ==========================================
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    println!("--- メタバース通信基盤 PoC (Mock Mode) ---");
+
+    // ★ 100ノードでも一瞬で立ち上がります！
+    let node_count = 3;
+    
+    // ① 全ノード用の「LANケーブル（チャンネル）」をあらかじめ用意する
+    let mut receivers = HashMap::new();
+    let mut all_senders = HashMap::new();
+
+    for i in 0..node_count {
+        let (tx, rx) = mpsc::channel(100); // バッファサイズ
+        receivers.insert(i, rx);
+        all_senders.insert(i, tx); // 全員分の送信機を中央に集める
+    }
+
+    let mut nodes = vec![];
+    let mut all_ids = vec![];
+
+    // ② 各ノードに自分の受信機と、全員分の送信機を持たせてインスタンス化
+    for i in 0..node_count {
+        let rx = receivers.remove(&i).unwrap();
+        
+        let transport = MockTransport {
+            my_id: i,
+            receiver: std::sync::Arc::new(tokio::sync::Mutex::new(rx)),
+            senders: all_senders.clone(), // 「全員の宛先リスト」を渡す
+        };
+
+        // ここでシンプルな new() を呼ぶ
+        let node = MeshNode::new(i, transport);
+        nodes.push(node);
+        all_ids.push(i);
+        
+        println!("ノード{} 起動完了", i);
+    }
+
+    println!("\nすべてのノードが起動しました。フルメッシュ通信を開始します...\n");
+
+    // ③ タスクの起動
+    let mut tasks = vec![];
+    for node in nodes {
+        let all_ids_clone = all_ids.clone();
+        
+        let task = tokio::spawn(async move {
+            node.start_server();
+            node.run_client(all_ids_clone).await;
+        });
+        tasks.push(task);
+    }
+
+    // すべての処理を待機
+    for task in tasks {
+        let _ = task.await;
+    }
+
+    println!("すべての処理が正常に完了しました！");
+    Ok(())
+}
+
+
+*/
+
+
+
+
+
+
+
+
+
+
+/*
+
 
 
 //構造体structと、そのメソッドをimplで記述
@@ -174,3 +275,8 @@ async fn main() -> anyhow::Result<()> {
     println!("すべての処理が正常に完了しました！");
     Ok(())
 }
+    
+    
+    
+    
+*/
