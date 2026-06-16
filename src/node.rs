@@ -39,11 +39,9 @@ impl<T: NetworkTransport> MeshNode<T>{
         });
     }
 
-    pub async fn run_client(&self,all_nodes_info: Vec<(usize,f32,f32)>){
+    pub async fn run_client(&self,all_ids: Vec<usize>){
         let mut x:f32 = rand::thread_rng().gen_range(-50.0..50.0);
         let mut z:f32 = rand::thread_rng().gen_range(-50.0..50.0);
-
-        let communication_range: f32 = 25.0;
 
         for _ in 0..100{
             x += rand::thread_rng().gen_range(-0.5..0.5);
@@ -51,15 +49,9 @@ impl<T: NetworkTransport> MeshNode<T>{
 
             let mut current_connections = Vec::new();
 
-            for (peer_id, peer_init_x, peer_init_z) in &all_nodes_info{
+            for peer_id in &all_ids{
                 if *peer_id==self.idx{continue;}
-                //if *peer_id%2==0{continue;}
-                let dx = x - peer_init_x;
-                let dz = z - peer_init_z;
-                let distance = ((dx * dx) + (dz * dz)).sqrt();
-
-                // 設定した通信距離より遠い人はスキップ
-                if distance > communication_range { continue; }
+                if *peer_id%2==0{continue;}
 
                 current_connections.push(*peer_id);
                 let coordinate_msg = format!("node {} at (1,0,{})", self.idx, self.idx);
