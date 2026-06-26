@@ -17,17 +17,19 @@ pub enum NetworkMode {
     Iroh,
 }
 
+static IROH_NODENUM: usize = 3;
+static MOCK_NODENUM: usize = 100;
 // ==========================================
 // 2. メインから最初に呼ばれるディスパッチャ関数
 // ==========================================
 pub async fn start_simulation(mode: NetworkMode) -> anyhow::Result<()> {
     match mode {
         NetworkMode::Mock => {
-            let (nodes, ids) = setup_mock(5).await;
+            let (nodes, ids) = setup_mock(MOCK_NODENUM).await;
             run_simulation(nodes, ids).await;
         }
         NetworkMode::Iroh => {
-            let (nodes, ids) = setup_iroh(3).await?;
+            let (nodes, ids) = setup_iroh(IROH_NODENUM).await?;
             run_simulation(nodes, ids).await;
         }
     }
@@ -39,7 +41,7 @@ pub async fn start_simulation(mode: NetworkMode) -> anyhow::Result<()> {
 // 3. 内部ヘルパー関数（ファイル内だけで使うなら pub は不要）
 // ==========================================
 
-async fn run_simulation<T: NetworkTransport>(nodes: Vec<MeshNode<T>>, all_ids: Vec<usize>) {
+async fn run_simulation<T: NetworkTransport + Send + 'static>(nodes: Vec<MeshNode<T>>, all_ids: Vec<usize>) {
     let mut tasks = vec![];
     for node in nodes {
         let all_ids_clone = all_ids.clone();
@@ -56,6 +58,8 @@ async fn run_simulation<T: NetworkTransport>(nodes: Vec<MeshNode<T>>, all_ids: V
 
 async fn setup_mock(node_count: usize) -> (Vec<MeshNode<MockTransport>>, Vec<usize>) {
     println!(">> [Mockモード] インメモリで{}ノードをセットアップします...", node_count);
+    let unity_socket = Arc::new(std::net::UdpSocket::bind("0.0.0.0:0").unwrap());
+
     let mut nodes = vec![];
     let mut all_ids = vec![];
     let mut receivers = HashMap::new();
@@ -74,7 +78,7 @@ async fn setup_mock(node_count: usize) -> (Vec<MeshNode<MockTransport>>, Vec<usi
             receiver: Arc::new(tokio::sync::Mutex::new(rx)),
             senders: all_senders.clone(),
         };
-        nodes.push(MeshNode::new(i, transport));
+        nodes.push(MeshNode::new(i, transport,unity_socket.clone()));
         all_ids.push(i);
     }
     (nodes, all_ids)
@@ -82,6 +86,8 @@ async fn setup_mock(node_count: usize) -> (Vec<MeshNode<MockTransport>>, Vec<usi
 
 async fn setup_iroh(node_count: usize) -> anyhow::Result<(Vec<MeshNode<IrohTransport>>, Vec<usize>)> {
     println!(">> [Irohモード] QUICネットワークで{}ノードをセットアップします...", node_count);
+    let unity_socket = Arc::new(std::net::UdpSocket::bind("0.0.0.0:0").unwrap());
+
     let mut nodes = vec![];
     let mut all_ids = vec![];
     let relay_url: RelayUrl = "http://[::1]:3340".parse()?;
@@ -91,7 +97,7 @@ async fn setup_iroh(node_count: usize) -> anyhow::Result<(Vec<MeshNode<IrohTrans
 
     for i in 0..node_count {
         let ep = Endpoint::builder(iroh::endpoint::presets::N0)
-            .relay_mode(RelayMode::custom([relay_url.clone()]))
+            //.relay_mode(RelayMode::custom([relay_url.clone()]))
             .alpns(vec![ALPN.to_vec()])
             .bind().await?;
         peer_map.insert(i, ep.id());
@@ -101,7 +107,7 @@ async fn setup_iroh(node_count: usize) -> anyhow::Result<(Vec<MeshNode<IrohTrans
 
     for (i, ep) in endpoints.into_iter().enumerate() {
         let transport = IrohTransport::new(ep, peer_map_arc.clone()).await?;
-        nodes.push(MeshNode::new(i, transport));
+        nodes.push(MeshNode::new(i, transport,unity_socket.clone()));
         all_ids.push(i);
     }
     Ok((nodes, all_ids))
