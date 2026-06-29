@@ -71,6 +71,8 @@ impl<T: NetworkTransport> MeshNode<T>{
                         
                         // ① まず、送ってきた本人の「本当の最新情報」を上書き保存する
                         let sender_id = incoming_state.id;
+                        let sender_x = incoming_state.x;
+                        let sender_z = incoming_state.z;
                         let senders_connections = incoming_state.connected_peerids.clone();
                         
                         state.known_peers.insert(sender_id, incoming_state);
@@ -84,8 +86,8 @@ impl<T: NetworkTransport> MeshNode<T>{
                                 // こうすることで、次回のrun_clientでこちらから通信を試みるようになる
                                 state.known_peers.insert(peer_id, NodeState {
                                     id: peer_id,
-                                    x: 0.0,
-                                    z: 0.0,
+                                    x: sender_x,
+                                    z: sender_z,
                                     connected_peerids: vec![],
                                 });
                                 // println!("Node {} discovered new Node {} via Gossip!", _node_idx, peer_id);
@@ -124,12 +126,20 @@ impl<T: NetworkTransport> MeshNode<T>{
                 let distance = (dx * dx + dz * dz).sqrt();
 
                 // 例: 半径20以内にいるノードとだけ接続を維持する (AoIの概念)
-                if distance < 30.0 {
+                if distance < 20.0 {
                     current_connected_peerids.push(*peer_id);
                 }
             }
 
             if current_connected_peerids.is_empty(){
+                let randid = rand::thread_rng().gen_range(0..100);
+                if initial_ids[randid] != self.idx{
+                    current_connected_peerids.push(initial_ids[randid]);
+                }
+            }
+
+            //スモールワールドネットワーク。分離してそうなら、ランダムにノードをつなぐ。クラスター分離対策
+            if current_connected_peerids.len() < 3{
                 let randid = rand::thread_rng().gen_range(0..100);
                 if initial_ids[randid] != self.idx{
                     current_connected_peerids.push(initial_ids[randid]);
