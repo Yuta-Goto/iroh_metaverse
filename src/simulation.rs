@@ -9,6 +9,8 @@ use crate::transport::NetworkTransport;
 use crate::transport::mock::MockTransport;
 use crate::transport::iroh::{IrohTransport,ALPN};
 
+use rand::Rng;
+
 // ==========================================
 // 1. モードを定義するEnum（外部から使うので pub）
 // ==========================================
@@ -81,6 +83,7 @@ async fn setup_mock(node_count: usize) -> (Vec<MeshNode<MockTransport>>, Vec<usi
         nodes.push(MeshNode::new(i, transport,unity_socket.clone()));
         all_ids.push(i);
     }
+    
     (nodes, all_ids)
 }
 
