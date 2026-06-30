@@ -15,7 +15,6 @@ use std::time::Instant;
 use crate::transport::NetworkTransport;
 
 
-
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct NodeState{
     id: usize,
@@ -24,10 +23,17 @@ struct NodeState{
     connected_peerids: Vec<usize>,//現在つながっているノードIDのリスト
 }
 
+// ★ 新設：自分の脳内だけで使う「記憶のレコード」
+#[derive(Clone, Debug)]
+pub struct PeerRecord {
+    pub state: NodeState,       // 通信で受け取った生のデータ
+    pub last_updated: Instant,  // 最後に情報を受け取った時刻
+}
+
 // 受信タスクと送信タスクで共有する「自分の脳内にある世界地図」
 pub struct NodeSharedState{
     // 自分が認知している全てのノードの情報をフラットに格納
-    pub known_peers: HashMap<usize,NodeState>
+    pub known_peers: HashMap<usize,PeerRecord>
 }
 
 impl NodeSharedState{
@@ -75,7 +81,7 @@ impl<T: NetworkTransport> MeshNode<T>{
                         let sender_z = incoming_state.z;
                         let senders_connections = incoming_state.connected_peerids.clone();
                         
-                        state.known_peers.insert(sender_id, incoming_state);
+                        state.known_peers.insert(sender_id, PeerRecord { state: incoming_state, last_updated: Instant::now() });
 
                         // ② ゴシップ伝播：相手の接続先リストを見て、自分の知らない人がいたら「仮登録」する
                         for peer_id in senders_connections {
@@ -84,12 +90,12 @@ impl<T: NetworkTransport> MeshNode<T>{
                             if !state.known_peers.contains_key(&peer_id) {
                                 // 知らないIDを発見！座標(0,0)のダミーデータとして電話帳に追加する
                                 // こうすることで、次回のrun_clientでこちらから通信を試みるようになる
-                                state.known_peers.insert(peer_id, NodeState {
+                                state.known_peers.insert(peer_id, PeerRecord{state: NodeState {
                                     id: peer_id,
-                                    x: sender_x,
-                                    z: sender_z,
+                                    x: 100010.0,//一旦10万にして、これを未確認フラグとする
+                                    z: 100010.0,
                                     connected_peerids: vec![],
-                                });
+                                },last_updated: Instant::now()});
                                 // println!("Node {} discovered new Node {} via Gossip!", _node_idx, peer_id);
                             }
                         }
@@ -102,17 +108,21 @@ impl<T: NetworkTransport> MeshNode<T>{
 
     pub async fn run_client(&self,initial_ids: Vec<usize>){
         //自分の座標をランダムに決定。
-        let mut x:f32 = rand::thread_rng().gen_range(-50.0..50.0);
-        let mut z:f32 = rand::thread_rng().gen_range(-50.0..50.0);
+        let area:f32 = 800.0;
+        let mut x:f32 = rand::thread_rng().gen_range(-area..area);
+        let mut z:f32 = rand::thread_rng().gen_range(-area..area);
 
         //100ステップのシミュレーション 最終的にはwhileで、明示的な終了まで処理を続ける
         for _ in 0..100{
-            x += rand::thread_rng().gen_range(-0.5..0.5);
-            z += rand::thread_rng().gen_range(-0.5..0.5);
+            let now = Instant::now();
+            let walk_range:f32 = 3.0;
+            x += rand::thread_rng().gen_range(-walk_range..walk_range);
+            z += rand::thread_rng().gen_range(-walk_range..walk_range);
 
-            // ① 自分の脳内地図を読み込む（リードロック）
+            // ① 自分の脳内地図を読み込む（readロックからwriteロックに変更。時間経過した不要ノードを削除）
             let known_peers = {
-                let state = self.shared_state.read().unwrap();
+                let mut state = self.shared_state.write().unwrap();
+                state.known_peers.retain(|_, record| now.duration_since(record.last_updated).as_secs_f32() <= 3.0);
                 state.known_peers.clone() // 計算用にクローンするか、ロック範囲内で計算
             };
 
@@ -120,35 +130,46 @@ impl<T: NetworkTransport> MeshNode<T>{
             //gossipするのに、相手の接続先がわかるので、これも互いに送りあえばいい。
             let mut current_connected_peerids = Vec::new();
 
-            for (peer_id, peer_info) in &known_peers {
-                let dx = x - peer_info.x;
-                let dz = z - peer_info.z;
+            //新たな候補として選定された直後の人たち。
+            let mut ping_target_peerids = Vec::new();
+            
+
+            for (peer_id, peer_record) in &known_peers {
+                if peer_record.state.x >= 100000.0{
+                    ping_target_peerids.push(*peer_id);
+                }
+                //数秒間相手からの通信がなければ、自分からも送らないようにする。
+                //if now.duration_since(peer_record.last_updated).as_secs_f32() > 3.0 {continue;}
+                let dx = x - peer_record.state.x;
+                let dz = z - peer_record.state.z;
                 let distance = (dx * dx + dz * dz).sqrt();
 
                 // 例: 半径20以内にいるノードとだけ接続を維持する (AoIの概念)
-                if distance < 20.0 {
+                if distance < 50.0 {
                     current_connected_peerids.push(*peer_id);
+                    
                 }
             }
 
+            //※以下２つの、初期のランダム接続は、本来サーバ側で行われるもの。このようにクライアントで実行しているのはテストのためだけ。
             if current_connected_peerids.is_empty(){
-                let randid = rand::thread_rng().gen_range(0..100);
+                let randid = rand::thread_rng().gen_range(0..1000);
                 if initial_ids[randid] != self.idx{
-                    current_connected_peerids.push(initial_ids[randid]);
+                    ping_target_peerids.push(initial_ids[randid]);
                 }
             }
-
             //スモールワールドネットワーク。分離してそうなら、ランダムにノードをつなぐ。クラスター分離対策
             if current_connected_peerids.len() < 3{
-                let randid = rand::thread_rng().gen_range(0..100);
+                let randid = rand::thread_rng().gen_range(0..1000);
                 if initial_ids[randid] != self.idx{
-                    current_connected_peerids.push(initial_ids[randid]);
+                    ping_target_peerids.push(initial_ids[randid]);
                 }
             }
+
             // ③ その先のノード情報を知りたい場合のアクセス方法 (入れ子になっていないので安全！)
             for peer_id in &current_connected_peerids {
-                if let Some(peer_info) = known_peers.get(peer_id) {
-                    for further_peer_id in &peer_info.connected_peerids {
+                if let Some(peer_record) = known_peers.get(peer_id) {
+                    for further_peer_id in &peer_record.state.connected_peerids {
                         // 更に先のノードの情報も、フラットなマップから安全に引ける
                         if let Some(further_peer_info) = known_peers.get(further_peer_id) {
                             // 距離などを計算できる
@@ -184,14 +205,32 @@ impl<T: NetworkTransport> MeshNode<T>{
             
             // 3. Unityへ現在の自分の状態をJSONで送信
             if let Ok(json) = serde_json::to_string(&mynode_state) {
-                println!("Node {} is sending to Unity with connections: {}", self.idx, mynode_state.connected_peerids.len());
+                if self.idx == 0 {
+                    println!("Node {} is sending to Unity with connections: {}", self.idx, mynode_state.connected_peerids.len());
+                }
                 for peer_id in &current_connected_peerids{
                     if *peer_id==self.idx {continue;}
                     let _ = self.transport.send_message(*peer_id, json.clone()).await;
                 }
+                for peer_id in &ping_target_peerids{
+                    if *peer_id==self.idx {continue;}
+                    let _ = self.transport.send_message(*peer_id, json.clone()).await;
+                }
                 // ポート8080で待ち受けるUnityへパケットを投げる
-                let _ = self.unity_socket.send_to(json.as_bytes(), "127.0.0.1:8080");
-                
+                //let _ = self.unity_socket.send_to(json.as_bytes(), "127.0.0.1:8080");
+                //wsl用
+                //let _ = self.unity_socket.send_to(json.as_bytes(), "10.255.255.254:8080");
+                // 送信先は一旦 127.0.0.1 でテストします
+                let target_addr = "172.29.160.1:8080";
+
+                match self.unity_socket.send_to(json.as_bytes(), target_addr) {
+                    Ok(_size) => {
+                        //println!(">> [Rust側のOS] は {} バイトの送信を許可しました！", size);
+                    }
+                    Err(e) => {
+                        println!(">> [エラー] OSが送信を拒否しました: {}", e);
+                    }
+}
             }
 
             sleep(Duration::from_millis(100)).await;
