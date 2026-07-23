@@ -19,7 +19,7 @@ pub enum NetworkMode {
     Iroh,
 }
 
-static IROH_NODENUM: usize = 3;
+static IROH_NODENUM: usize = 30;
 static MOCK_NODENUM: usize = 1000;
 // ==========================================
 // 2. メインから最初に呼ばれるディスパッチャ関数
@@ -100,7 +100,7 @@ async fn setup_iroh(node_count: usize) -> anyhow::Result<(Vec<MeshNode<IrohTrans
 
     for i in 0..node_count {
         let ep = Endpoint::builder(iroh::endpoint::presets::N0)
-            //.relay_mode(RelayMode::custom([relay_url.clone()]))
+            .relay_mode(RelayMode::custom([relay_url.clone()]))
             .alpns(vec![ALPN.to_vec()])
             .bind().await?;
         peer_map.insert(i, ep.id());

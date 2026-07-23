@@ -108,7 +108,7 @@ impl<T: NetworkTransport> MeshNode<T>{
 
     pub async fn run_client(&self,initial_ids: Vec<usize>){
         //自分の座標をランダムに決定。
-        let area:f32 = 800.0;
+        let area:f32 = 400.0;
         let mut x:f32 = rand::thread_rng().gen_range(-area..area);
         let mut z:f32 = rand::thread_rng().gen_range(-area..area);
 
@@ -116,13 +116,28 @@ impl<T: NetworkTransport> MeshNode<T>{
         for _ in 0..100{
             let now = Instant::now();
             let walk_range:f32 = 3.0;
-            x += rand::thread_rng().gen_range(-walk_range..walk_range);
-            z += rand::thread_rng().gen_range(-walk_range..walk_range);
+            // if(self.idx%5==0) {
+            //     if(x<400.0) {
+            //         x+=6.0;
+            //     }else{
+            //         x-=6.0;
+            //     }
+            
+            // }else if(self.idx%6==0){
+            //     if(z<400.0) {
+            //         z+=6.0;
+            //     }else{
+            //         z-=6.0;
+            //     }
+            // }else{
+            // x += rand::thread_rng().gen_range(-walk_range..walk_range);
+            // z += rand::thread_rng().gen_range(-walk_range..walk_range);
+            // }
 
             // ① 自分の脳内地図を読み込む（readロックからwriteロックに変更。時間経過した不要ノードを削除）
             let known_peers = {
                 let mut state = self.shared_state.write().unwrap();
-                state.known_peers.retain(|_, record| now.duration_since(record.last_updated).as_secs_f32() <= 3.0);
+                state.known_peers.retain(|_, record| now.duration_since(record.last_updated).as_secs_f32() <= 10.0);
                 state.known_peers.clone() // 計算用にクローンするか、ロック範囲内で計算
             };
 
@@ -208,14 +223,27 @@ impl<T: NetworkTransport> MeshNode<T>{
                 if self.idx == 0 {
                     println!("Node {} is sending to Unity with connections: {}", self.idx, mynode_state.connected_peerids.len());
                 }
-                for peer_id in &current_connected_peerids{
-                    if *peer_id==self.idx {continue;}
-                    let _ = self.transport.send_message(*peer_id, json.clone()).await;
+                for peer_id in current_connected_peerids.into_iter(){
+                    if peer_id==self.idx {continue;}
+                    //let  transport = self.transport.clone();
+                    let json_data = json.clone();
+                    //tokio::spawn(async move {
+                    let _ = self.transport.send_message(peer_id, json_data).await;
+                    //});
                 }
-                for peer_id in &ping_target_peerids{
-                    if *peer_id==self.idx {continue;}
-                    let _ = self.transport.send_message(*peer_id, json.clone()).await;
+                for peer_id in ping_target_peerids.into_iter(){
+                    if peer_id==self.idx {continue;}
+                    //let  transport = self.transport.clone();
+                    let json_data = json.clone();
+                    //tokio::spawn(async move {
+                    let _ = self.transport.send_message(peer_id, json_data).await;
+                    //});
                 }
+                // for peer_id in &ping_target_peerids{
+                //     if *peer_id==self.idx {continue;}
+                //     let _ = self.transport.send_message(*peer_id, json.clone()).await;
+                //     
+                // }
                 // ポート8080で待ち受けるUnityへパケットを投げる
                 //let _ = self.unity_socket.send_to(json.as_bytes(), "127.0.0.1:8080");
                 //wsl用
