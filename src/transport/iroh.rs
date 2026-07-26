@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use tokio::sync::mpsc;
 use async_trait::async_trait;
-use iroh::{Endpoint, EndpointId, RelayMode, RelayUrl};
+use iroh::{Endpoint, EndpointId, RelayMode, RelayUrl, endpoint::Connection};
 use std::sync::Arc;
 
 // 親ディレクトリ（mod.rs）で定義されているトレイトを引っ張ってくる
@@ -17,6 +17,8 @@ pub struct IrohTransport {
     pub endpoint: Endpoint,
     pub peer_map: Arc<HashMap<usize, EndpointId>>, // usize(0,1,2..) と IrohのIDの対応表
     pub receiver: Arc<tokio::sync::Mutex<mpsc::Receiver<(usize, String)>>>,
+    //irohで確立済みの接続を保持するキャッシュマップ
+    pub connection_cache: Arc<tokio::sync::Mutex<HashMap<usize,Connection>>>,
 }
 
 impl IrohTransport {
@@ -69,7 +71,28 @@ impl IrohTransport {
             endpoint,
             peer_map,
             receiver: Arc::new(tokio::sync::Mutex::new(rx)),
+            connection_cache: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         })
+    }
+
+    // ★追加: キャッシュがあればそれを使い、無ければ接続してキャッシュに保存するヘルパー関数
+    async fn get_or_connect(&self, target_id: usize, target_endpoint_id: EndpointId) -> anyhow::Result<Connection> {
+        let mut cache = self.connection_cache.lock().await;
+
+        // 1. すでにキャッシュにあればそれを使う
+        if let Some(conn) = cache.get(&target_id) {
+            // 接続がまだ生きていれば返す（閉じていれば削除して再接続へ）
+            if conn.close_reason().is_none() {
+                return Ok(conn.clone());
+            } else {
+                cache.remove(&target_id);
+            }
+        }
+
+        // 2. キャッシュに無ければ初回のみハンドシェイクを実行
+        let conn = self.endpoint.connect(target_endpoint_id, ALPN).await?;
+        cache.insert(target_id, conn.clone());
+        Ok(conn)
     }
 }
 
@@ -78,7 +101,7 @@ impl NetworkTransport for IrohTransport {
     async fn send_message(&self, target_id: usize, msg: String) -> anyhow::Result<()> {
         if let Some(target_endpoint_id) = self.peer_map.get(&target_id) {
             // 相手に繋いで、データを投げて、終わる
-            if let Ok(connection) = self.endpoint.connect(*target_endpoint_id, ALPN).await {
+            if let Ok(connection) = self.get_or_connect(target_id, *target_endpoint_id).await {//self.endpoint.connect(*target_endpoint_id, ALPN).await
                 if let Ok(mut stream) = connection.open_uni().await {
                     let _ = stream.write_all(msg.as_bytes()).await;
                     let _ = stream.finish(); // 送信完了
