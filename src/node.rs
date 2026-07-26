@@ -108,7 +108,7 @@ impl<T: NetworkTransport> MeshNode<T>{
 
     pub async fn run_client(&self,initial_ids: Vec<usize>){
         //自分の座標をランダムに決定。
-        let area:f32 = 400.0;
+        let area:f32 = 200.0;
         let mut x:f32 = rand::thread_rng().gen_range(-area..area);
         let mut z:f32 = rand::thread_rng().gen_range(-area..area);
 
@@ -168,14 +168,14 @@ impl<T: NetworkTransport> MeshNode<T>{
 
             //※以下２つの、初期のランダム接続は、本来サーバ側で行われるもの。このようにクライアントで実行しているのはテストのためだけ。
             if current_connected_peerids.is_empty(){
-                let randid = rand::thread_rng().gen_range(0..1000);
+                let randid = rand::thread_rng().gen_range(0..200);
                 if initial_ids[randid] != self.idx{
                     ping_target_peerids.push(initial_ids[randid]);
                 }
             }
             //スモールワールドネットワーク。分離してそうなら、ランダムにノードをつなぐ。クラスター分離対策
             if current_connected_peerids.len() < 3{
-                let randid = rand::thread_rng().gen_range(0..1000);
+                let randid = rand::thread_rng().gen_range(0..200);
                 if initial_ids[randid] != self.idx{
                     ping_target_peerids.push(initial_ids[randid]);
                 }
