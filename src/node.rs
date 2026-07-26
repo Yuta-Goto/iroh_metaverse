@@ -15,6 +15,13 @@ use std::time::Instant;
 use crate::transport::NetworkTransport;
 
 
+// MeshNode に外部座標受信用の変数を保持させる（あるいは run_client 内で直接生成）
+pub struct ExternalPos {
+    pub x: f32,
+    pub z: f32,
+}
+
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct NodeState{
     id: usize,
@@ -112,10 +119,43 @@ impl<T: NetworkTransport> MeshNode<T>{
         let mut x:f32 = rand::thread_rng().gen_range(-area..area);
         let mut z:f32 = rand::thread_rng().gen_range(-area..area);
 
+        let external_pos = Arc::new(RwLock::new((x, z)));
+        // Node 0 用のUDP受信タスク起動処理の例
+        if self.idx == 0 {
+            let external_pos_clone = external_pos.clone();
+
+            // Unityからのキー操作等（"x,z" 形式の文字列など）を受けるソケット
+            tokio::spawn(async move {
+                if let Ok(socket) = tokio::net::UdpSocket::bind("0.0.0.0:9090").await {
+                    let mut buf = [0u8; 128];
+                    while let Ok((len, _)) = socket.recv_from(&mut buf).await {
+                        if let Ok(msg) = std::str::from_utf8(&buf[..len]) {
+                            // 例: "12.5,-3.4" という文字列をパース
+                            println!("Received raw: {}", msg);
+                            let parts: Vec<&str> = msg.split(',').collect();
+                            if parts.len() == 2 {
+                                if let (Ok(px), Ok(pz)) = (parts[0].parse::<f32>(), parts[1].parse::<f32>()) {
+                                    if let Ok(mut pos) = external_pos_clone.write() {
+                                        *pos = (px, pz);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
         //100ステップのシミュレーション 最終的にはwhileで、明示的な終了まで処理を続ける
-        for _ in 0..100{
+        for _ in 0..300{
             let now = Instant::now();
             let walk_range:f32 = 3.0;
+            if self.idx == 0 {
+                if let Ok(pos) = external_pos.read() {
+                    x = pos.0;
+                    z = pos.1;
+                }
+            }
             // if(self.idx%5==0) {
             //     if(x<400.0) {
             //         x+=6.0;

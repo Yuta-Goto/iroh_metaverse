@@ -67,6 +67,8 @@ impl IrohTransport {
             }
         });
 
+        
+
         Ok(Self {
             endpoint,
             peer_map,

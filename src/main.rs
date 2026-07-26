@@ -12,7 +12,7 @@ async fn main() -> anyhow::Result<()> {
     println!("--- メタバース通信基盤 PoC ---");
 
     // ★ 実行モードとノード数をここで一元管理
-    let mode = NetworkMode::Iroh;
+    let mode = NetworkMode::Mock;
 
     // シミュレーション管理モジュールにすべてを丸投げする
     start_simulation(mode).await?;
