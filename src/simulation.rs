@@ -20,7 +20,7 @@ pub enum NetworkMode {
 }
 
 static IROH_NODENUM: usize = 200;
-static MOCK_NODENUM: usize = 1000;
+static MOCK_NODENUM: usize = 200;
 // ==========================================
 // 2. メインから最初に呼ばれるディスパッチャ関数
 // ==========================================
