@@ -13,6 +13,13 @@ pub trait NetworkTransport: Send + Sync + Clone + 'static{
 
     /// 自身の EndpointId（または識別子文字列）を取得する
     fn my_endpoint_id(&self) -> String;
+
+    //ピアのアドレス情報(usize, EndpointId)を動的に登録する
+    async fn register_peer(&self, id: usize, endpoint_id: &str) -> anyhow::Result<()>{
+        let _ = id;
+        let _ = endpoint_id;
+        Ok(())
+    }
     
     // 明示的なクローズ処理を追加 (デフォルトは何もしない)
     async fn close(&self) -> anyhow::Result<()> {
