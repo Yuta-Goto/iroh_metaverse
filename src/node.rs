@@ -84,7 +84,14 @@ impl<T: NetworkTransport> MeshNode<T>{
             while let Some((_from_id,msg)) = transport.receive_message().await{
                 // unwrap() をやめて、パース成功時のみ処理（異常なデータでサーバーが死ぬのを防ぐ）
                 if let Ok(incoming_state) = serde_json::from_str::<NodeState>(&msg) {
-                    
+                    // 相手のアドレスをトランスポート層へ自動登録
+                    let _ = transport.register_peer(incoming_state.id, &incoming_state.endpoint_id).await;
+                    // 2. ゴシップで取得した他ノードのアドレス登録（ロック取得前に .await）
+                    for peer_info in &incoming_state.connected_peers {
+                        if peer_info.id == _node_idx { continue; }
+                        let _ = transport.register_peer(peer_info.id, &peer_info.endpoint_id).await;
+                    }
+
                     // ロックを取得して辞書を更新
                     if let Ok(mut state) = state_clone.write() {
                         
@@ -99,6 +106,7 @@ impl<T: NetworkTransport> MeshNode<T>{
                         // ② ゴシップ伝播：相手の接続先リストを見て、自分の知らない人がいたら「仮登録」する
                         for peer_info in senders_connections {
                             if peer_info.id == _node_idx { continue; } // 自分自身は登録しない
+                            
 
                             if !state.known_peers.contains_key(&peer_info.id) {
                                 // 知らないIDを発見！座標(0,0)のダミーデータとして電話帳に追加する

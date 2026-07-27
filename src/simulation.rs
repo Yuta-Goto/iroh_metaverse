@@ -114,10 +114,10 @@ async fn setup_iroh(node_count: usize) -> anyhow::Result<(Vec<MeshNode<IrohTrans
         peer_map.insert(i, ep.id());
         endpoints.push(ep);
     }
-    let peer_map_arc = Arc::new(peer_map);
+    //let peer_map_arc = Arc::new(peer_map);
 
     for (i, ep) in endpoints.into_iter().enumerate() {
-        let transport = IrohTransport::new(ep, peer_map_arc.clone()).await?;
+        let transport = IrohTransport::new(ep, peer_map.clone()).await?;
         nodes.push(MeshNode::new(i, transport,unity_socket.clone()));
         all_ids.push(i);
     }
