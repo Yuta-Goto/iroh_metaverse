@@ -119,6 +119,10 @@ impl NetworkTransport for IrohTransport {
         rx.recv().await
     }
 
+    fn my_endpoint_id(&self) -> String{
+        self.endpoint.id().to_string()
+    }
+
     async fn close(&self) -> anyhow::Result<()> {
         // Iroh Endpoint を明示的にクローズする
         self.endpoint.close().await;

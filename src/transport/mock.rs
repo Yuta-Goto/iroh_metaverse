@@ -42,4 +42,8 @@ impl NetworkTransport for MockTransport {
         let mut rx = self.receiver.lock().await;
         rx.recv().await
     }
+
+    fn my_endpoint_id(&self) -> String{
+        format!("mock-{}",self.my_id)
+    }
 }
