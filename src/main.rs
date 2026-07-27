@@ -2,23 +2,101 @@ mod transport;
 mod node;
 mod simulation;
 
+use clap::{Parser, Subcommand};
 use simulation::{NetworkMode, start_simulation};
 
-//use tracing::{info, debug, error}; // 必要に応じて
+#[derive(Parser)]
+#[command(name = "iroh_metaverse")]
+#[command(about = "メタバース通信基盤 PoC", long_about = None)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Commands>,
+}
 
+#[derive(Subcommand)]
+enum Commands {
+    /// 1プロセス内マルチタスクシミュレーション（従来通りの動作）
+    Sim {
+        #[arg(short, long, default_value = "iroh")]
+        mode: String,
+    },
+    /// 最初に接続を受けるブートストラップノードとして起動
+    Bootstrap {
+        #[arg(short, long, default_value_t = 3340)]
+        port: u16,
+    },
+    /// 独立した 1 ノードとして起動
+    Node {
+        #[arg(short, long)]
+        id: usize,
+        #[arg(short, long)]
+        bootstrap_id: Option<String>,
+    },
+}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt::init();
     println!("--- メタバース通信基盤 PoC ---");
 
-    // ★ 実行モードとノード数をここで一元管理
-    let mode = NetworkMode::Mock;
+    let cli = Cli::parse();
 
-    // シミュレーション管理モジュールにすべてを丸投げする
-    start_simulation(mode).await?;
+    match &cli.command {
+        // 引数なし、または sim サブコマンドの場合は従来のシミュレーションを実行
+        Some(Commands::Sim { mode }) => {
+            let net_mode = match mode.as_str() {
+                "mock" => NetworkMode::Mock,
+                _ => NetworkMode::Iroh,
+            };
+            println!(">> 実行モード: Simulation ({})", mode);
+            start_simulation(net_mode).await?;
+        }
+        None => {
+            // 引数なしで起動された場合はデフォルト値 "iroh" で実行
+            let default_mode = "iroh";
+            println!(">> 実行モード: Simulation (default: {})", default_mode);
+            start_simulation(NetworkMode::Iroh).await?;
+        }
+        Some(Commands::Bootstrap { port }) => {
+            println!(">> 実行モード: Bootstrap Node (Port: {})", port);
+            todo!("Step 4 にてブートストラップ起動ロジックを実装します");
+        }
+        Some(Commands::Node { id, bootstrap_id }) => {
+            println!(">> 実行モード: Single Node (ID: {}, Bootstrap: {:?})", id, bootstrap_id);
+            todo!("Step 4 にて単一ノード起動ロジックを実装します");
+        }
+    }
 
     Ok(())
 }
+
+
+
+
+
+
+
+// mod transport;
+// mod node;
+// mod simulation;
+
+// use simulation::{NetworkMode, start_simulation};
+
+// //use tracing::{info, debug, error}; // 必要に応じて
+
+
+// #[tokio::main]
+// async fn main() -> anyhow::Result<()> {
+//     println!("--- メタバース通信基盤 PoC ---");
+
+//     // ★ 実行モードとノード数をここで一元管理
+//     let mode = NetworkMode::Mock;
+
+//     // シミュレーション管理モジュールにすべてを丸投げする
+//     start_simulation(mode).await?;
+
+//     Ok(())
+// }
 
 
 

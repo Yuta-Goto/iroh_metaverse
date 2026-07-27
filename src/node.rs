@@ -147,7 +147,7 @@ impl<T: NetworkTransport> MeshNode<T>{
         }
 
         //100ステップのシミュレーション 最終的にはwhileで、明示的な終了まで処理を続ける
-        for _ in 0..300{
+        for _ in 0..100{
             let now = Instant::now();
             let walk_range:f32 = 3.0;
             if self.idx == 0 {
@@ -208,14 +208,14 @@ impl<T: NetworkTransport> MeshNode<T>{
 
             //※以下２つの、初期のランダム接続は、本来サーバ側で行われるもの。このようにクライアントで実行しているのはテストのためだけ。
             if current_connected_peerids.is_empty(){
-                let randid = rand::thread_rng().gen_range(0..200);
+                let randid = rand::thread_rng().gen_range(0..30);
                 if initial_ids[randid] != self.idx{
                     ping_target_peerids.push(initial_ids[randid]);
                 }
             }
             //スモールワールドネットワーク。分離してそうなら、ランダムにノードをつなぐ。クラスター分離対策
             if current_connected_peerids.len() < 3{
-                let randid = rand::thread_rng().gen_range(0..200);
+                let randid = rand::thread_rng().gen_range(0..30);
                 if initial_ids[randid] != self.idx{
                     ping_target_peerids.push(initial_ids[randid]);
                 }

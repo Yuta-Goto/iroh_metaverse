@@ -10,5 +10,10 @@ pub trait NetworkTransport: Send + Sync + Clone + 'static{
     async fn send_message(&self,target_id: usize, msg: String) -> anyhow::Result<()>;
     // 誰かからメッセージを受け取る（送信元のID, メッセージ）
     async fn receive_message(&mut self) -> Option<(usize,String)>;
+
+    // 明示的なクローズ処理を追加 (デフォルトは何もしない)
+    async fn close(&self) -> anyhow::Result<()> {
+        Ok(())
+    }
 }
 
