@@ -21,13 +21,19 @@ pub struct ExternalPos {
     pub z: f32,
 }
 
+#[derive(Serialize,Deserialize,Clone,Debug)]
+pub struct PeerInfo{
+    pub id: usize,
+    pub endpoint_id: String
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct NodeState{
     id: usize,
+    pub endpoint_id: String, //追加：IrohのEndpointId用文字列
     x: f32,
     z: f32,
-    connected_peerids: Vec<usize>,//現在つながっているノードIDのリスト
+    connected_peers: Vec<PeerInfo>,//現在つながっているノードIDのリスト
 }
 
 // ★ 新設：自分の脳内だけで使う「記憶のレコード」
@@ -86,22 +92,23 @@ impl<T: NetworkTransport> MeshNode<T>{
                         let sender_id = incoming_state.id;
                         let sender_x = incoming_state.x;
                         let sender_z = incoming_state.z;
-                        let senders_connections = incoming_state.connected_peerids.clone();
+                        let senders_connections = incoming_state.connected_peers.clone();
                         
                         state.known_peers.insert(sender_id, PeerRecord { state: incoming_state, last_updated: Instant::now() });
 
                         // ② ゴシップ伝播：相手の接続先リストを見て、自分の知らない人がいたら「仮登録」する
-                        for peer_id in senders_connections {
-                            if peer_id == _node_idx { continue; } // 自分自身は登録しない
+                        for peer_info in senders_connections {
+                            if peer_info.id == _node_idx { continue; } // 自分自身は登録しない
 
-                            if !state.known_peers.contains_key(&peer_id) {
+                            if !state.known_peers.contains_key(&peer_info.id) {
                                 // 知らないIDを発見！座標(0,0)のダミーデータとして電話帳に追加する
                                 // こうすることで、次回のrun_clientでこちらから通信を試みるようになる
-                                state.known_peers.insert(peer_id, PeerRecord{state: NodeState {
-                                    id: peer_id,
+                                state.known_peers.insert(peer_info.id, PeerRecord{state: NodeState {
+                                    id: peer_info.id,
+                                    endpoint_id: peer_info.endpoint_id,
                                     x: 100010.0,//一旦10万にして、これを未確認フラグとする
                                     z: 100010.0,
-                                    connected_peerids: vec![],
+                                    connected_peers: vec![],
                                 },last_updated: Instant::now()});
                                 // println!("Node {} discovered new Node {} via Gossip!", _node_idx, peer_id);
                             }
@@ -183,15 +190,18 @@ impl<T: NetworkTransport> MeshNode<T>{
 
             //舞フレームの接続先は、毎回リセット。効率悪そう。保存、更新にしたい。
             //gossipするのに、相手の接続先がわかるので、これも互いに送りあえばいい。
-            let mut current_connected_peerids = Vec::new();
+            let mut current_connected_peers = Vec::new();
 
             //新たな候補として選定された直後の人たち。
-            let mut ping_target_peerids = Vec::new();
+            let mut ping_target_peers = Vec::new();
             
 
             for (peer_id, peer_record) in &known_peers {
                 if peer_record.state.x >= 100000.0{
-                    ping_target_peerids.push(*peer_id);
+                    ping_target_peers.push(PeerInfo{
+                        id: *peer_id,
+                        endpoint_id: peer_record.state.endpoint_id.clone()
+                    });
                 }
                 //数秒間相手からの通信がなければ、自分からも送らないようにする。
                 //if now.duration_since(peer_record.last_updated).as_secs_f32() > 3.0 {continue;}
@@ -201,32 +211,51 @@ impl<T: NetworkTransport> MeshNode<T>{
 
                 // 例: 半径20以内にいるノードとだけ接続を維持する (AoIの概念)
                 if distance < 50.0 {
-                    current_connected_peerids.push(*peer_id);
+                    current_connected_peers.push(PeerInfo{
+                        id: *peer_id,
+                        endpoint_id: peer_record.state.endpoint_id.clone()
+                    });
                     
                 }
             }
 
             //※以下２つの、初期のランダム接続は、本来サーバ側で行われるもの。このようにクライアントで実行しているのはテストのためだけ。
-            if current_connected_peerids.is_empty(){
-                let randid = rand::thread_rng().gen_range(0..30);
-                if initial_ids[randid] != self.idx{
-                    ping_target_peerids.push(initial_ids[randid]);
+            if current_connected_peers.is_empty(){
+                let randid = rand::thread_rng().gen_range(0..initial_ids.len());
+                let target_id = initial_ids[randid];
+                if target_id != self.idx{
+                    let endpoint_id = known_peers
+                        .get(&target_id)
+                        .map(|r| r.state.endpoint_id.clone())
+                        .unwrap_or_default();
+                    ping_target_peers.push(PeerInfo {
+                        id: target_id,
+                        endpoint_id,
+                    });
                 }
             }
             //スモールワールドネットワーク。分離してそうなら、ランダムにノードをつなぐ。クラスター分離対策
-            if current_connected_peerids.len() < 3{
-                let randid = rand::thread_rng().gen_range(0..30);
-                if initial_ids[randid] != self.idx{
-                    ping_target_peerids.push(initial_ids[randid]);
+            if current_connected_peers.len() < 3{
+                let randid = rand::thread_rng().gen_range(0..initial_ids.len());
+                let target_id = initial_ids[randid];
+                if target_id != self.idx{
+                    let endpoint_id = known_peers
+                        .get(&target_id)
+                        .map(|r| r.state.endpoint_id.clone())
+                        .unwrap_or_default();
+                    ping_target_peers.push(PeerInfo {
+                        id: target_id,
+                        endpoint_id,
+                    });
                 }
             }
 
             // ③ その先のノード情報を知りたい場合のアクセス方法 (入れ子になっていないので安全！)
-            for peer_id in &current_connected_peerids {
-                if let Some(peer_record) = known_peers.get(peer_id) {
-                    for further_peer_id in &peer_record.state.connected_peerids {
+            for peer in &current_connected_peers {
+                if let Some(peer_record) = known_peers.get(&peer.id) {
+                    for further_peer in &peer_record.state.connected_peers {
                         // 更に先のノードの情報も、フラットなマップから安全に引ける
-                        if let Some(further_peer_info) = known_peers.get(further_peer_id) {
+                        if let Some(further_peer_info) = known_peers.get(&further_peer.id) {
                             // 距離などを計算できる
                         }else{
                             //known_peers.insert(*further_peer_id, v)//ただのコピーなのでここで増やしても無意味
@@ -238,9 +267,10 @@ impl<T: NetworkTransport> MeshNode<T>{
             //自分の状態を設定する。
             let mynode_state = NodeState {
                 id: self.idx,
+                endpoint_id: self.transport.my_endpoint_id(),
                 x,
                 z,
-                connected_peerids: current_connected_peerids.clone(),//次のところでエラーになるのでclone
+                connected_peers: current_connected_peers.clone(),//次のところでエラーになるのでclone
             };
 
 
@@ -261,22 +291,22 @@ impl<T: NetworkTransport> MeshNode<T>{
             // 3. Unityへ現在の自分の状態をJSONで送信
             if let Ok(json) = serde_json::to_string(&mynode_state) {
                 if self.idx == 0 {
-                    println!("Node {} is sending to Unity with connections: {}", self.idx, mynode_state.connected_peerids.len());
+                    println!("Node {} is sending to Unity with connections: {}", self.idx, mynode_state.connected_peers.len());
                 }
-                for peer_id in current_connected_peerids.into_iter(){
-                    if peer_id==self.idx {continue;}
+                for peer in current_connected_peers.into_iter(){
+                    if peer.id==self.idx {continue;}
                     //let  transport = self.transport.clone();
                     let json_data = json.clone();
                     //tokio::spawn(async move {
-                    let _ = self.transport.send_message(peer_id, json_data).await;
+                    let _ = self.transport.send_message(peer.id, json_data).await;
                     //});
                 }
-                for peer_id in ping_target_peerids.into_iter(){
-                    if peer_id==self.idx {continue;}
+                for peer in ping_target_peers.into_iter(){
+                    if peer.id==self.idx {continue;}
                     //let  transport = self.transport.clone();
                     let json_data = json.clone();
                     //tokio::spawn(async move {
-                    let _ = self.transport.send_message(peer_id, json_data).await;
+                    let _ = self.transport.send_message(peer.id, json_data).await;
                     //});
                 }
                 // for peer_id in &ping_target_peerids{
