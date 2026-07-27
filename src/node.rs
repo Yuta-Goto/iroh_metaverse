@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use crate::transport::NetworkTransport;
 
+static OBSERVED_ID: usize = 1;
 
 // MeshNode に外部座標受信用の変数を保持させる（あるいは run_client 内で直接生成）
 pub struct ExternalPos {
@@ -34,6 +35,18 @@ struct NodeState{
     x: f32,
     z: f32,
     connected_peers: Vec<PeerInfo>,//現在つながっているノードIDのリスト
+}
+
+/// Bootstrap サーバー制御用メッセージ
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub enum ControlMessage {
+    JoinRequest {
+        id: usize,
+        endpoint_id: String,
+    },
+    JoinResponse {
+        peers: Vec<PeerInfo>,
+    },
 }
 
 // ★ 新設：自分の脳内だけで使う「記憶のレコード」
@@ -82,6 +95,35 @@ impl<T: NetworkTransport> MeshNode<T>{
 
         tokio::spawn(async move{
             while let Some((_from_id,msg)) = transport.receive_message().await{
+                // A. Bootstrap からの応答 (ControlMessage) の処理(Mockなら動作しない)
+                if let Ok(control_msg) = serde_json::from_str::<ControlMessage>(&msg) {
+                    if let ControlMessage::JoinResponse { peers } = control_msg {
+                        for peer in peers {
+                            let _ = transport.register_peer(peer.id, &peer.endpoint_id).await;
+                            if let Ok(mut state) = state_clone.write() {
+                                if !state.known_peers.contains_key(&peer.id) {
+                                    state.known_peers.insert(
+                                        peer.id,
+                                        PeerRecord {
+                                            state: NodeState {
+                                                id: peer.id,
+                                                endpoint_id: peer.endpoint_id,
+                                                x: 100010.0, // 未確認フラグ
+                                                z: 100010.0,
+                                                connected_peers: vec![],
+                                            },
+                                            last_updated: Instant::now(),
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+
+                // B. 通常の位置情報パケット (NodeState) の処理
                 // unwrap() をやめて、パース成功時のみ処理（異常なデータでサーバーが死ぬのを防ぐ）
                 if let Ok(incoming_state) = serde_json::from_str::<NodeState>(&msg) {
                     // 相手のアドレスをトランスポート層へ自動登録
@@ -106,8 +148,6 @@ impl<T: NetworkTransport> MeshNode<T>{
                         // ② ゴシップ伝播：相手の接続先リストを見て、自分の知らない人がいたら「仮登録」する
                         for peer_info in senders_connections {
                             if peer_info.id == _node_idx { continue; } // 自分自身は登録しない
-                            
-
                             if !state.known_peers.contains_key(&peer_info.id) {
                                 // 知らないIDを発見！座標(0,0)のダミーデータとして電話帳に追加する
                                 // こうすることで、次回のrun_clientでこちらから通信を試みるようになる
@@ -135,8 +175,8 @@ impl<T: NetworkTransport> MeshNode<T>{
         let mut z:f32 = rand::thread_rng().gen_range(-area..area);
 
         let external_pos = Arc::new(RwLock::new((x, z)));
-        // Node 0 用のUDP受信タスク起動処理の例
-        if self.idx == 0 {
+        // Node 1 用のUDP受信タスク起動処理の例
+        if self.idx == OBSERVED_ID {
             let external_pos_clone = external_pos.clone();
 
             // Unityからのキー操作等（"x,z" 形式の文字列など）を受けるソケット
@@ -165,7 +205,7 @@ impl<T: NetworkTransport> MeshNode<T>{
         for _ in 0..100{
             let now = Instant::now();
             let walk_range:f32 = 3.0;
-            if self.idx == 0 {
+            if self.idx == OBSERVED_ID {
                 if let Ok(pos) = external_pos.read() {
                     x = pos.0;
                     z = pos.1;

@@ -3,7 +3,9 @@ mod node;
 mod simulation;
 
 use clap::{Parser, Subcommand};
-use simulation::{NetworkMode, start_simulation};
+use simulation::{NetworkMode, start_simulation, start_bootstrap_node, start_single_node};
+
+const DEFAULT_BOOTSTRAP_ID: &str ="30f795a4e3584ff1ed90d16720b0ba1a431e8d58257335a709ace83ec33b23ef";
 
 #[derive(Parser)]
 #[command(name = "iroh_metaverse")]
@@ -22,15 +24,23 @@ enum Commands {
     },
     /// 最初に接続を受けるブートストラップノードとして起動
     Bootstrap {
-        #[arg(short, long, default_value_t = 3340)]
-        port: u16,
+        #[arg(short, long, default_value_t = 0)]
+        id: usize,
+        //#[arg(short, long, default_value_t = 3340)]
+        //port: u16,
+        /// WSL 等で稼働中の Relay サーバー URL
+        #[arg(short, long, default_value = "http://[::1]:3340")]
+        relay_url: String,
     },
     /// 独立した 1 ノードとして起動
     Node {
         #[arg(short, long)]
         id: usize,
-        #[arg(short, long)]
+        #[arg(short, long, default_value = DEFAULT_BOOTSTRAP_ID)]
         bootstrap_id: Option<String>,
+        /// WSL 等で稼働中の Relay サーバー URL
+        #[arg(short, long, default_value = "http://[::1]:3340")]
+        relay_url: String,
     },
 }
 
@@ -57,13 +67,30 @@ async fn main() -> anyhow::Result<()> {
             println!(">> 実行モード: Simulation (default: {})", default_mode);
             start_simulation(NetworkMode::Iroh).await?;
         }
-        Some(Commands::Bootstrap { port }) => {
-            println!(">> 実行モード: Bootstrap Node (Port: {})", port);
-            todo!("Step 4 にてブートストラップ起動ロジックを実装します");
+        // 3. 明示的な Bootstrap サブコマンド起動
+        Some(Commands::Bootstrap { id, relay_url }) => {
+            println!(">> 実行モード: Bootstrap Discovery Server (ID: {}, Relay: {})", id, relay_url);
+            start_bootstrap_node(*id, relay_url).await?;
         }
-        Some(Commands::Node { id, bootstrap_id }) => {
-            println!(">> 実行モード: Single Node (ID: {}, Bootstrap: {:?})", id, bootstrap_id);
-            todo!("Step 4 にて単一ノード起動ロジックを実装します");
+
+        // 4. Node サブコマンド起動 (bootstrap_id の有無で処理を自動分岐)
+        Some(Commands::Node { id, bootstrap_id, relay_url }) => {
+            match bootstrap_id {
+                Some(bs_id) => {
+                    println!(
+                        ">> 実行モード: Single Telepresence Node [ID: {}, Relay: {}, Bootstrap: {}]",
+                        id, relay_url, bs_id
+                    );
+                    start_single_node(*id, relay_url, Some(bs_id.as_str())).await?;
+                }
+                None => {
+                    println!(
+                        ">> 実行モード: Bootstrap Discovery Server [ID: {}, Relay: {}]",
+                        id, relay_url
+                    );
+                    start_bootstrap_node(*id, relay_url).await?;
+                }
+            }
         }
     }
 
