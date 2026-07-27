@@ -118,4 +118,10 @@ impl NetworkTransport for IrohTransport {
         let mut rx = self.receiver.lock().await;
         rx.recv().await
     }
+
+    async fn close(&self) -> anyhow::Result<()> {
+        // Iroh Endpoint を明示的にクローズする
+        self.endpoint.close().await;
+        Ok(())
+    }
 }
