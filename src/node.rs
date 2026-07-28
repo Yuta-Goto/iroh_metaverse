@@ -16,6 +16,9 @@ use crate::transport::NetworkTransport;
 
 static OBSERVED_ID: usize = 1;
 
+static SIMULATION_AREA_RADIUS: f32 = 250.0;//ノードを生成する半径
+static SIMULATION_STEP: usize = 200;//シミュレーションする回数
+
 // MeshNode に外部座標受信用の変数を保持させる（あるいは run_client 内で直接生成）
 pub struct ExternalPos {
     pub x: f32,
@@ -54,6 +57,7 @@ pub enum ControlMessage {
 pub struct PeerRecord {
     pub state: NodeState,       // 通信で受け取った生のデータ
     pub last_updated: Instant,  // 最後に情報を受け取った時刻
+    pub needs_reply: bool, // 【追加】相手へ自ノードの状態を打ち返す必要があるか
 }
 
 // 受信タスクと送信タスクで共有する「自分の脳内にある世界地図」
@@ -113,6 +117,7 @@ impl<T: NetworkTransport> MeshNode<T>{
                                                 connected_peers: vec![],
                                             },
                                             last_updated: Instant::now(),
+                                            needs_reply: false,//最初は10万なのでpingするからわざわざいらない
                                         },
                                     );
                                 }
@@ -142,8 +147,16 @@ impl<T: NetworkTransport> MeshNode<T>{
                         let sender_x = incoming_state.x;
                         let sender_z = incoming_state.z;
                         let senders_connections = incoming_state.connected_peers.clone();
+
+                        // 相手が未登録、あるいは未確認状態(100010.0)だった場合は返信フラグを立てる
+                        //というよりむしろ、直接送ってきた相手かつ初対面ならしっかり返す。
+                        let is_unconfirmed = state
+                            .known_peers
+                            .get(&sender_id)
+                            .map(|r| r.state.x >= 100000.0)
+                            .unwrap_or(true);
                         
-                        state.known_peers.insert(sender_id, PeerRecord { state: incoming_state, last_updated: Instant::now() });
+                        state.known_peers.insert(sender_id, PeerRecord { state: incoming_state, last_updated: Instant::now(), needs_reply: is_unconfirmed });
 
                         // ② ゴシップ伝播：相手の接続先リストを見て、自分の知らない人がいたら「仮登録」する
                         for peer_info in senders_connections {
@@ -157,7 +170,7 @@ impl<T: NetworkTransport> MeshNode<T>{
                                     x: 100010.0,//一旦10万にして、これを未確認フラグとする
                                     z: 100010.0,
                                     connected_peers: vec![],
-                                },last_updated: Instant::now()});
+                                },last_updated: Instant::now(), needs_reply: false});//10万なのでどうせpingされる
                                 // println!("Node {} discovered new Node {} via Gossip!", _node_idx, peer_id);
                             }
                         }
@@ -170,7 +183,7 @@ impl<T: NetworkTransport> MeshNode<T>{
 
     pub async fn run_client(&self,initial_ids: Vec<usize>){
         //自分の座標をランダムに決定。
-        let area:f32 = 200.0;
+        let area:f32 = SIMULATION_AREA_RADIUS;
         let mut x:f32 = rand::thread_rng().gen_range(-area..area);
         let mut z:f32 = rand::thread_rng().gen_range(-area..area);
 
@@ -202,7 +215,7 @@ impl<T: NetworkTransport> MeshNode<T>{
         }
 
         //100ステップのシミュレーション 最終的にはwhileで、明示的な終了まで処理を続ける
-        for _ in 0..100{
+        for _ in 0..SIMULATION_STEP{
             let now = Instant::now();
             let walk_range:f32 = 3.0;
             if self.idx == OBSERVED_ID {
@@ -230,11 +243,28 @@ impl<T: NetworkTransport> MeshNode<T>{
             // }
 
             // ① 自分の脳内地図を読み込む（readロックからwriteロックに変更。時間経過した不要ノードを削除）
+            // let known_peers = {
+            //     let mut state = self.shared_state.write().unwrap();
+            //     state.known_peers.retain(|_, record| now.duration_since(record.last_updated).as_secs_f32() <= 10.0);
+            //     state.known_peers.clone() // 計算用にクローンするか、ロック範囲内で計算
+            // };
+
+            // ① 自分の脳内地図を読み込む（writeロックを取得し、時間が経過したノードの座標をダミー値へリセット）
             let known_peers = {
                 let mut state = self.shared_state.write().unwrap();
-                state.known_peers.retain(|_, record| now.duration_since(record.last_updated).as_secs_f32() <= 10.0);
-                state.known_peers.clone() // 計算用にクローンするか、ロック範囲内で計算
+                //let now = Instant::now();
+
+                for record in state.known_peers.values_mut() {
+                    // 例: 2秒以上パケット受信がない場合、座標を未確認ダミー値へリセット
+                    if now.duration_since(record.last_updated).as_secs_f32() > 2.0 {
+                        record.state.x = 100010.0;
+                        record.state.z = 100010.0;
+                    }
+                }
+                state.known_peers.retain(|_, record| now.duration_since(record.last_updated).as_secs_f32() <= 180.0);//3分間完全に通信がなければ削除する
+                state.known_peers.clone()
             };
+
 
             //舞フレームの接続先は、毎回リセット。効率悪そう。保存、更新にしたい。
             //gossipするのに、相手の接続先がわかるので、これも互いに送りあえばいい。
@@ -242,14 +272,17 @@ impl<T: NetworkTransport> MeshNode<T>{
 
             //新たな候補として選定された直後の人たち。
             let mut ping_target_peers = Vec::new();
-            
+            let mut cleared_ids: Vec<usize> = Vec::new();//needsreplyをoffにするために必要。
 
             for (peer_id, peer_record) in &known_peers {
-                if peer_record.state.x >= 100000.0{
+                if peer_record.state.x >= 100000.0 || peer_record.needs_reply{//初対面の相手には直接返す
                     ping_target_peers.push(PeerInfo{
                         id: *peer_id,
                         endpoint_id: peer_record.state.endpoint_id.clone()
                     });
+                    if peer_record.needs_reply {
+                        cleared_ids.push(*peer_id);
+                    }
                 }
                 //数秒間相手からの通信がなければ、自分からも送らないようにする。
                 //if now.duration_since(peer_record.last_updated).as_secs_f32() > 3.0 {continue;}
@@ -264,6 +297,17 @@ impl<T: NetworkTransport> MeshNode<T>{
                         endpoint_id: peer_record.state.endpoint_id.clone()
                     });
                     
+                }
+            }
+
+            // 送信対象に入ったピアの needs_reply フラグを降ろす
+            if !cleared_ids.is_empty() {
+                if let Ok(mut state) = self.shared_state.write() {
+                    for id in cleared_ids {
+                        if let Some(record) = state.known_peers.get_mut(&id) {
+                            record.needs_reply = false;
+                        }
+                    }
                 }
             }
 
@@ -338,7 +382,7 @@ impl<T: NetworkTransport> MeshNode<T>{
             
             // 3. Unityへ現在の自分の状態をJSONで送信
             if let Ok(json) = serde_json::to_string(&mynode_state) {
-                if self.idx == 0 {
+                if self.idx == 1 {
                     println!("Node {} is sending to Unity with connections: {}", self.idx, mynode_state.connected_peers.len());
                 }
                 for peer in current_connected_peers.into_iter(){

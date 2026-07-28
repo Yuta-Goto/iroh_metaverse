@@ -24,7 +24,7 @@ pub enum NetworkMode {
 }
 
 static IROH_NODENUM: usize = 30;
-static MOCK_NODENUM: usize = 200;
+static MOCK_NODENUM: usize = 500;
 // ==========================================
 // 2. メインから最初に呼ばれるディスパッチャ関数
 // ==========================================
@@ -50,11 +50,20 @@ pub async fn start_simulation(mode: NetworkMode) -> anyhow::Result<()> {
 async fn run_simulation<T: NetworkTransport + Send + 'static>(nodes: Vec<MeshNode<T>>, all_ids: Vec<usize>) {
     let mut tasks = vec![];
     let sim_nodes = nodes.clone();
+
+    let node_count = all_ids.len();
+    let k = ((node_count as f32).ln().ceil() as usize).max(1);
     for node in sim_nodes {
-        let all_ids_clone = all_ids.clone();
+        let node_id = node.idx;
+        let mut rng = rand::thread_rng();
+        let mut candidate_ids: Vec<usize> = all_ids.iter().cloned().filter(|&id| id != node_id).collect();
+        candidate_ids.shuffle(&mut rng);
+        candidate_ids.truncate(k);
+
+        //let all_ids_clone = all_ids.clone();
         let task = tokio::spawn(async move {
             node.start_server();
-            node.run_client(all_ids_clone).await;
+            node.run_client(candidate_ids).await;
         });
         tasks.push(task);
     }
