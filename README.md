@@ -16,3 +16,12 @@ b) プロセス間通信を用いたモック環境でのシミュレーショ�
 ```
 ./target/debug/iroh_metaverse -- sim --mode mock 
 ```
+
+
+
+# relayサーバーの起動
+
+以下のコマンドを、iroh-relayフォルダ直下で実行する
+```
+cargo run --features="server" --bin iroh-relay -- --dev
+```
