@@ -5,7 +5,7 @@ trap 'echo "Stopping all nodes..."; kill 0' EXIT
 
 BOOTSTRAP_ID="30f795a4e3584ff1ed90d16720b0ba1a431e8d58257335a709ace83ec33b23ef"
 RELAY_URL="http://[::1]:3340"
-NODE_COUNT=40 # 起動したい一般ノードの数
+NODE_COUNT=50 # 起動したい一般ノードの数
 
 echo ">> Starting Bootstrap Node (ID: 0)..."
 ./target/debug/iroh_metaverse bootstrap &

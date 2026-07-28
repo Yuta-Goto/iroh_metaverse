@@ -16,8 +16,8 @@ use crate::transport::NetworkTransport;
 
 static OBSERVED_ID: usize = 1;
 
-static SIMULATION_AREA_RADIUS: f32 = 250.0;//ノードを生成する半径
-static SIMULATION_STEP: usize = 200;//シミュレーションする回数
+static SIMULATION_AREA_RADIUS: f32 = 100.0;//ノードを生成する半径
+static SIMULATION_STEP: usize = 350;//シミュレーションする回数
 
 // MeshNode に外部座標受信用の変数を保持させる（あるいは run_client 内で直接生成）
 pub struct ExternalPos {
@@ -199,7 +199,7 @@ impl<T: NetworkTransport> MeshNode<T>{
                     while let Ok((len, _)) = socket.recv_from(&mut buf).await {
                         if let Ok(msg) = std::str::from_utf8(&buf[..len]) {
                             // 例: "12.5,-3.4" という文字列をパース
-                            println!("Received raw: {}", msg);
+                            //println!("Received raw: {}", msg);
                             let parts: Vec<&str> = msg.split(',').collect();
                             if parts.len() == 2 {
                                 if let (Ok(px), Ok(pz)) = (parts[0].parse::<f32>(), parts[1].parse::<f32>()) {
@@ -213,6 +213,16 @@ impl<T: NetworkTransport> MeshNode<T>{
                 }
             });
         }
+
+        let mut current_radius: f32 = 5.0;//最初は最小の幅から始める
+        const MIN_RADIUS: f32 = 5.0;
+        const MAX_RADIUS: f32 = 200.0;
+        let mut expansion_multiplier: f32 = 1.0; // 拡大倍率変数
+        const BASE_STEP: f32 = 2.0;               // 基本変化ステップ
+        const MAX_MULTIPLIER: f32 = 10.0;          // 倍率の上限（安全性のため）
+        const MIN_MULTIPLIER: f32 = 1.0;//dampingの影響を受けても1.0より小さくはならない
+        //let mut tick_count: usize = 0;
+        let mut underflow_tick_count: usize = 0;
 
         //100ステップのシミュレーション 最終的にはwhileで、明示的な終了まで処理を続ける
         for _ in 0..SIMULATION_STEP{
@@ -291,7 +301,7 @@ impl<T: NetworkTransport> MeshNode<T>{
                 let distance = (dx * dx + dz * dz).sqrt();
 
                 // 例: 半径20以内にいるノードとだけ接続を維持する (AoIの概念)
-                if distance < 50.0 {
+                if distance < current_radius && current_connected_peers.len() < 25{
                     current_connected_peers.push(PeerInfo{
                         id: *peer_id,
                         endpoint_id: peer_record.state.endpoint_id.clone()
@@ -299,6 +309,8 @@ impl<T: NetworkTransport> MeshNode<T>{
                     
                 }
             }
+            
+
 
             // 送信対象に入ったピアの needs_reply フラグを降ろす
             if !cleared_ids.is_empty() {
@@ -309,6 +321,40 @@ impl<T: NetworkTransport> MeshNode<T>{
                         }
                     }
                 }
+            }
+
+            let conn_count = current_connected_peers.len();
+
+            // --- 1. 毎tick実行する縮小・緊急ブレーキ処理 ---
+            if conn_count >= 20 {
+                current_radius = (current_radius/2.0).max(MIN_RADIUS);
+                // 縮小が発生したため、過剰な拡大倍率は直ちにリセット
+                expansion_multiplier = 1.0;
+                underflow_tick_count = 0;
+            } 
+            // --- 2. 疎状態（3以下）のカウント ---
+            else if conn_count <= 3 {
+                underflow_tick_count += 1;
+                // 【減衰処理】既に1〜3個見つかっている場合は増分を大幅に削る (0個: 1.0, 3個: 0.25)
+                let damping = 1.0 / (conn_count as f32 + 1.0);
+                expansion_multiplier = (expansion_multiplier * damping).max(MIN_MULTIPLIER);
+                // 10 tick 連続で疎状態が続いていることを確認したら加速拡大する
+                //10 tickあれば、応答をもらって接続を増やすのに十分のため
+                if underflow_tick_count%10 == 0 {
+                    current_radius = (current_radius + BASE_STEP * expansion_multiplier).min(MAX_RADIUS);
+                    // 倍率をインクリメント（上限 MAX_MULTIPLIER でクランプ）
+                    expansion_multiplier = (expansion_multiplier + 1.0).min(MAX_MULTIPLIER);
+                    underflow_tick_count = 0; // カウンタリセット
+                }
+            } 
+            // --- 3. 正常域 (4〜19) の場合 ---
+            else {
+                // 安定しているため倍率およびカウンタを初期化
+                expansion_multiplier = 1.0;
+                underflow_tick_count = 0;
+            }
+            if self.idx == 1 {
+                println!("Node {} search radius: {}", self.idx, current_radius);
             }
 
             //※以下２つの、初期のランダム接続は、本来サーバ側で行われるもの。このようにクライアントで実行しているのはテストのためだけ。
